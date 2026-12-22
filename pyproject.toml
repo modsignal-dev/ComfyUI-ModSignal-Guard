@@ -1,0 +1,16 @@
+[project]
+name = "comfyui-modsignal-guard"
+description = "Pre-generation cross-modal safety guard (prompt + up to 6 ref images) and post-generation visual screening nodes for ComfyUI powered by ModSignal (46 disentangled risk signals)."
+version = "1.0.0"
+license = { file = "LICENSE" }
+dependencies = ["Pillow>=9.0.0", "numpy>=1.24.0"]
+
+[project.urls]
+Repository = "https://github.com/modsignal-dev/ComfyUI-ModSignal-Guard"
+Homepage = "https://modsignal.dev/?ref=github-comfyui"
+Documentation = "https://modsignal.dev/docs/?ref=github-comfyui"
+
+[tool.comfy]
+PublisherId = "modsignal"
+DisplayName = "ComfyUI ModSignal Guard"
+Icon = "https://modsignal.dev/icon-512.png"

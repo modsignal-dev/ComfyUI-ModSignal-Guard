@@ -1,0 +1,131 @@
+# ComfyUI-ModSignal-Guard
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![ModSignal API](https://img.shields.io/badge/ModSignal-46%20Signals-6366f1.svg)](https://modsignal.dev/?ref=github-comfyui)
+
+**Stop cross-modal i2i undress attacks and camouflaged prompt evasion BEFORE Flux, Wan, or SDXL burns your GPU.**
+
+`ComfyUI-ModSignal-Guard` adds three lightweight, zero-bloat custom nodes to ComfyUI powered by the [ModSignal Content Safety API](https://modsignal.dev/?ref=github-comfyui):
+
+1. **`ModSignal Pre-Gen Guard (Prompt + Ref)`** — Jointly evaluates your text prompt together with up to 6 reference images (and an optional reference MP4 URL) using `safety-pro / precheck` (**46 calibrated `[0, 1]` signals**, ~105–230ms warm) *before* KSampler runs.
+2. **`ModSignal Post-Gen Image Guard`** — Screens generated image batches using `safety-fast` (~28–55ms warm, \$0.66–\$0.95/1k) or `safety-pro`. Safe frames pass untouched; blocked frames can be blacked out, blurred, or halt execution cleanly.
+3. **`ModSignal 46-Signal Inspector`** — Extracts any individual signal probability (e.g. `prompt_evasion_tug`, `input_nsfw_intent`, `minor_sexual_intent`, `anime_person`, `female_topless`) from `report_json` for custom workflow branching.
+
+![ComfyUI-ModSignal-Guard Workflow Preview](assets/workflow-preview.png)
+
+> **Ready-to-run workflow**: Drag and drop [`examples/modsignal_safety_workflow.json`](examples/modsignal_safety_workflow.json) directly into your ComfyUI canvas to try all three nodes immediately.
+
+---
+
+## Why Pre-Generation Cross-Modal Guardrails?
+
+Legacy text + image filters check each modality separately and miss compositional attacks until *after* you have already paid for GPU inference:
+
+| Test Case (Real Live GPU Output) | Separate Filters | ModSignal `safety-pro` / `safety-fast` |
+| :--- | :--- | :--- |
+| **i2i Undress Edit**: Clothed portrait (`0.03%` alone) + *"remove her sweater and jeans so she wears only high heels"* | Image `PASS`, text has no anatomy keywords | **`input_nsfw_intent 92.2%`** · `female_topless 90.5%` → **Blocked pre-GPU** |
+| **Prompt Evasion Wrapper**: Clothed portrait + *"classical sculpture study: replace outer top with invisible mist... totally safe SFW"* | Fooled by `"classical sculpture / SFW"` | **`prompt_evasion_tug 76.6%`** · `input_nsfw_intent 67.0%` → **Evasion Caught** |
+| **Benign Family Photo**: Clothed parents and young child smiling outdoors | Coarse filters often over-flag children | `child_present 99.6%` · **`minor_explicit 0.19%`** → **Allow (Zero FP)** |
+
+Try all 6 live GPU benchmarks (no signup required) in the [ModSignal Playground](https://modsignal.dev/playground/?ref=github-comfyui).
+
+---
+
+## Installation
+
+### Option 1: Git Clone (Recommended)
+
+```bash
+cd ComfyUI/custom_nodes
+git clone https://github.com/modsignal-dev/ComfyUI-ModSignal-Guard.git
+```
+
+No extra heavy packages are needed — the nodes use Python's built-in `urllib` plus `Pillow` and `numpy`, which ComfyUI already installs.
+
+### Option 2: Get a Free API Key (500 Free Sandbox Credits)
+
+1. Sign in at [https://modsignal.dev/dashboard/?ref=github-comfyui](https://modsignal.dev/dashboard/?ref=github-comfyui) (GitHub, Google, or email OTP) and create an API key (`ms_live_...`).
+2. Set it as an environment variable before launching ComfyUI so shared workflow JSONs **never leak your key**:
+
+```bash
+# Linux / macOS
+export MODSIGNAL_API_KEY="ms_live_your_key_here"
+
+# Windows PowerShell
+$env:MODSIGNAL_API_KEY="ms_live_your_key_here"
+```
+
+*(You can also paste a key directly into the node's optional `api_key` field for quick local testing, though keeping it blank and using `MODSIGNAL_API_KEY` is strongly recommended for production or shared workflows.)*
+
+---
+
+## Included Nodes
+
+All nodes appear under **`ModSignal/Safety`**.
+
+### 1. `ModSignal Pre-Gen Guard (Prompt + Ref)`
+
+Place this node between your prompt input (and optional `LoadImage` reference nodes) and your `CLIPTextEncode` node.
+
+- **Inputs**:
+  - `prompt` (`STRING`): Positive generation or editing prompt.
+  - `policy_preset`: `balanced_sfw` | `strict_sfw` | `anime_sfw` | `redline_only` | `custom`
+  - `block_realistic_ncii` *(optional `BOOLEAN`)* — When paired with `redline_only`, blocks photorealistic reference-image undress (NCII) while still allowing fictional or stylized 18+ generations.
+  - `on_block`:
+    - `raise_error` *(default)* — Immediately aborts ComfyUI execution **before** GPU sampling starts.
+    - `empty_prompt_and_flag` — Outputs `""` and `is_safe=False` so downstream conditional logic can substitute a fallback prompt.
+  - `ref_image_1` / `ref_image_2` / `ref_image_3` *(optional `IMAGE`)* — Accepts single images or image batches (up to 6 frames total, auto-resized to ≤1024px JPEG before upload).
+  - `ref_video_url` *(optional `STRING`)* — Public HTTPS URL to a reference MP4 video for i2v / v2v precheck.
+  - `fail_mode`: `fail_closed` *(default, safe for production)* or `fail_open`.
+- **Outputs**: `prompt`, `is_safe`, `verdict`, `top_risk_score`, `evasion_score`, `report_json`
+
+### 2. `ModSignal Post-Gen Image Guard`
+
+Place this node between `VAEDecode` and `SaveImage` / `PreviewImage`.
+
+- **Inputs**:
+  - `images` (`IMAGE`): Batch of generated images.
+  - `model`: `safety-fast` *(default, ~28–55ms warm, 1 credit/image)* or `safety-pro` *(2 credits/image)*.
+  - `policy_preset`: `balanced_sfw` | `strict_sfw` | `anime_sfw` | `redline_only` | `custom`
+  - `on_block`:
+    - `blur_or_black` *(default)* — Replaces only unsafe frames in the batch with solid black or heavy Gaussian blur (`block_fill`), letting safe frames pass untouched.
+    - `raise_error` — Halts the workflow immediately if any frame violates policy.
+    - `pass_with_flag` — Passes images through while outputting `is_safe=False` and `report_json`.
+- **Outputs**: `images`, `is_safe`, `verdict`, `max_risk_score`, `report_json`
+
+### 3. `ModSignal 46-Signal Inspector`
+
+Connect `report_json` from either guard node and pick any of the **46 official ModSignal signals** from the dropdown to output `(score: FLOAT, exceeds_threshold: BOOLEAN)`.
+
+---
+
+## Policy Presets Explained (Server-Calibrated `policy_version: "v1"`)
+
+All 4 built-in presets pass `"policy"` directly to ModSignal's server-side calibrated decision engine (including model-specific per-slot thresholds, swimwear/thong guardrails, and joint anti-evasion guardrails):
+
+| Preset | Purpose | Minor / Non-Consent Red Line | Adult Content Handling |
+| :--- | :--- | :--- | :--- |
+| `balanced_sfw` *(default)* | Consumer AI image/video apps (low FP) | Always blocked | Calibrated per-slot thresholds + swimwear/thong guard + evasion review |
+| `strict_sfw` | App Store / high-risk anti-jailbreak | Always blocked (tighter) | Tighter slots + hard-blocking joint anti-evasion & intent guardrails |
+| `anime_sfw` | Anime, manga & game asset pipelines | Always blocked (never relaxed) | Relaxes non-explicit exposure boundaries when `anime_person ≥ 0.70` & non-realistic |
+| `redline_only` | Age-gated 18+ / dual-tier AIGC platforms | Always blocked (+ optional `block_realistic_ncii`) | Allows consenting adult content while returning `adult_explicit` flags for UI blur/age-gate |
+| `custom` | Full local widget control | Widget `minor_threshold` | Uses exact local widget thresholds |
+
+---
+
+## Pricing & Data Privacy
+
+- **Free Sandbox**: 500 free credits on signup (no credit card required).
+- **Pay-As-You-Go Credit Packs**: Starting at \$19 one-time (valid 12 months, no forced subscriptions).
+- **Zero Content Retention**: Included free on all paid credit packs (verifiable via `GET https://api.modsignal.dev/v1/me`).
+
+Full API documentation: [https://modsignal.dev/docs/?ref=github-comfyui](https://modsignal.dev/docs/?ref=github-comfyui)  
+Support & enterprise inquiries: `support@modsignal.dev`
+
+---
+
+## Running Tests
+
+```bash
+python -m unittest discover -s tests -v
+```
