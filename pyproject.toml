@@ -13,4 +13,4 @@ Documentation = "https://modsignal.dev/docs/?ref=github-comfyui"
 [tool.comfy]
 PublisherId = "modsignal"
 DisplayName = "ComfyUI ModSignal Guard"
-Icon = "https://modsignal.dev/icon-512.png"
+Icon = "https://modsignal.dev/icon-192.png"
