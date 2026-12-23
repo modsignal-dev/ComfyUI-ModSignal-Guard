@@ -1,7 +1,9 @@
 # ComfyUI-ModSignal-Guard
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![ModSignal API](https://img.shields.io/badge/ModSignal-46%20Signals-6366f1.svg)](https://modsignal.dev/?ref=github-comfyui)
+[![Comfy Registry](https://img.shields.io/badge/Comfy%20Registry-comfyui--modsignal--guard-10b981.svg)](https://registry.comfy.org/publishers/modsignal/nodes/comfyui-modsignal-guard)
+[![PyPI SDK](https://img.shields.io/pypi/v/modsignal?label=Python%20SDK&color=6366f1)](https://pypi.org/project/modsignal/)
+[![ModSignal API](https://img.shields.io/badge/ModSignal-46%20Signals-4f46e5.svg)](https://modsignal.dev/?ref=github-comfyui)
 
 **Stop cross-modal i2i undress attacks and camouflaged prompt evasion BEFORE Flux, Wan, or SDXL burns your GPU.**
 
@@ -33,7 +35,15 @@ Try all 6 live GPU benchmarks (no signup required) in the [ModSignal Playground]
 
 ## Installation
 
-### Option 1: Git Clone (Recommended)
+### Option 1: Comfy Registry / Comfy CLI (Recommended)
+
+```bash
+comfy node registry-install comfyui-modsignal-guard
+```
+
+*(Also published on [Comfy Registry](https://registry.comfy.org/publishers/modsignal/nodes/comfyui-modsignal-guard) for one-click install via ComfyUI-Manager.)*
+
+### Option 2: Git Clone
 
 ```bash
 cd ComfyUI/custom_nodes
@@ -42,7 +52,7 @@ git clone https://github.com/modsignal-dev/ComfyUI-ModSignal-Guard.git
 
 No extra heavy packages are needed — the nodes use Python's built-in `urllib` plus `Pillow` and `numpy`, which ComfyUI already installs.
 
-### Option 2: Get a Free API Key (500 Free Sandbox Credits)
+### Option 3: Get a Free API Key (500 Free Sandbox Credits)
 
 1. Sign in at [https://modsignal.dev/dashboard/?ref=github-comfyui](https://modsignal.dev/dashboard/?ref=github-comfyui) (GitHub, Google, or email OTP) and create an API key (`ms_live_...`).
 2. Set it as an environment variable before launching ComfyUI so shared workflow JSONs **never leak your key**:
