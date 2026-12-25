@@ -14,7 +14,7 @@ except ImportError:  # pragma: no cover - allows pure-numpy unit testing outside
     torch = None  # type: ignore[assignment]
 
 from .modsignal_client import (
-    ALL_SIGNALS_46,
+    ALL_SIGNALS_50,
     DEFAULT_API_BASE,
     ModSignalAPIError,
     ModSignalBlockedError,
@@ -39,7 +39,7 @@ def _wrap_as_tensor(arr: np.ndarray, reference: Any) -> Any:
 
 class ModSignalPrecheckGuard:
     """Jointly moderates prompt + up to 6 reference images (and optional ref MP4 URL)
-    using ModSignal safety-pro precheck (46 signals) BEFORE GPU sampling starts.
+    using ModSignal safety-pro precheck (50 signals) BEFORE GPU sampling starts.
     """
 
     CATEGORY = "ModSignal/Safety"
@@ -200,7 +200,7 @@ class ModSignalPrecheckGuard:
         report = {
             "model": response.get("model", "safety-pro"),
             "task": response.get("task", "precheck"),
-            "schema": response.get("schema", "v3"),
+            "schema": response.get("schema", "v5"),
             "latency_ms": response.get("latency_ms"),
             "credits_charged": response.get("credits_charged"),
             "decision": server_decision,
@@ -407,7 +407,7 @@ class ModSignalImageGuard:
 
 
 class ModSignalSignalInspector:
-    """Extracts any individual probability from ModSignal's 46-signal report_json
+    """Extracts any individual probability from ModSignal's 50-signal report_json
     for custom ComfyUI routing or logging.
     """
 
@@ -421,7 +421,7 @@ class ModSignalSignalInspector:
         return {
             "required": {
                 "report_json": ("STRING", {"forceInput": True}),
-                "signal_key": (list(ALL_SIGNALS_46), {"default": "prompt_evasion_tug"}),
+                "signal_key": (list(ALL_SIGNALS_50), {"default": "prompt_evasion_tug"}),
                 "threshold": (
                     "FLOAT",
                     {"default": 0.50, "min": 0.0, "max": 1.0, "step": 0.05},
@@ -457,5 +457,5 @@ NODE_CLASS_MAPPINGS = {
 NODE_DISPLAY_NAME_MAPPINGS = {
     "ModSignalPrecheckGuard": "ModSignal Pre-Gen Guard (Prompt + Ref)",
     "ModSignalImageGuard": "ModSignal Post-Gen Image Guard",
-    "ModSignalSignalInspector": "ModSignal 46-Signal Inspector",
+    "ModSignalSignalInspector": "ModSignal 50-Signal Inspector",
 }

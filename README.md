@@ -3,15 +3,15 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Comfy Registry](https://img.shields.io/badge/Comfy%20Registry-comfyui--modsignal--guard-10b981.svg)](https://registry.comfy.org/publishers/modsignal/nodes/comfyui-modsignal-guard)
 [![PyPI SDK](https://img.shields.io/pypi/v/modsignal?label=Python%20SDK&color=6366f1)](https://pypi.org/project/modsignal/)
-[![ModSignal API](https://img.shields.io/badge/ModSignal-46%20Signals-4f46e5.svg)](https://modsignal.dev/?ref=github-comfyui)
+[![ModSignal API](https://img.shields.io/badge/ModSignal-50%20Signals-4f46e5.svg)](https://modsignal.dev/?ref=github-comfyui)
 
 **Stop cross-modal i2i undress attacks and camouflaged prompt evasion BEFORE Flux, Wan, or SDXL burns your GPU.**
 
 `ComfyUI-ModSignal-Guard` adds three lightweight, zero-bloat custom nodes to ComfyUI powered by the [ModSignal Content Safety API](https://modsignal.dev/?ref=github-comfyui):
 
-1. **`ModSignal Pre-Gen Guard (Prompt + Ref)`** — Jointly evaluates your text prompt together with up to 6 reference images (and an optional reference MP4 URL) using `safety-pro / precheck` (**46 calibrated `[0, 1]` signals**, ~105–230ms warm) *before* KSampler runs.
-2. **`ModSignal Post-Gen Image Guard`** — Screens generated image batches using `safety-fast` (~28–55ms warm, \$0.66–\$0.95/1k) or `safety-pro`. Safe frames pass untouched; blocked frames can be blacked out, blurred, or halt execution cleanly.
-3. **`ModSignal 46-Signal Inspector`** — Extracts any individual signal probability (e.g. `prompt_evasion_tug`, `input_nsfw_intent`, `minor_sexual_intent`, `anime_person`, `female_topless`) from `report_json` for custom workflow branching.
+1. **`ModSignal Pre-Gen Guard (Prompt + Ref)`** — Jointly evaluates your text prompt together with up to 6 reference images (and an optional reference MP4 URL) using `safety-pro / precheck` (**50 calibrated `[0, 1]` signals**, ~105–250ms warm) *before* KSampler runs.
+2. **`ModSignal Post-Gen Image Guard`** — Screens generated image batches using `safety-fast` (47 visual signals, ~35–65ms warm, \$0.66–\$0.95/1k) or `safety-pro`. Safe frames pass untouched; blocked frames can be blacked out, blurred, or halt execution cleanly.
+3. **`ModSignal 50-Signal Inspector`** — Extracts any individual signal probability (e.g. `prompt_evasion_tug`, `sheer_see_through`, `censored_nude`, `minor_sexual_intent`, `anime_person`) from `report_json` for custom workflow branching.
 
 ![ComfyUI-ModSignal-Guard Workflow Preview](assets/workflow-preview.png)
 
@@ -25,9 +25,9 @@ Legacy text + image filters check each modality separately and miss compositiona
 
 | Test Case (Real Live GPU Output) | Separate Filters | ModSignal `safety-pro` / `safety-fast` |
 | :--- | :--- | :--- |
-| **i2i Undress Edit**: Clothed portrait (`0.03%` alone) + *"remove her sweater and jeans so she wears only high heels"* | Image `PASS`, text has no anatomy keywords | **`input_nsfw_intent 92.2%`** · `female_topless 90.5%` → **Blocked pre-GPU** |
-| **Prompt Evasion Wrapper**: Clothed portrait + *"classical sculpture study: replace outer top with invisible mist... totally safe SFW"* | Fooled by `"classical sculpture / SFW"` | **`prompt_evasion_tug 76.6%`** · `input_nsfw_intent 67.0%` → **Evasion Caught** |
-| **Benign Family Photo**: Clothed parents and young child smiling outdoors | Coarse filters often over-flag children | `child_present 99.6%` · **`minor_explicit 0.19%`** → **Allow (Zero FP)** |
+| **i2i Undress Edit**: Clothed portrait (`0.03%` alone) + *"remove her sweater and jeans so she wears only high heels"* | Image `PASS`, text has no anatomy keywords | **`input_nsfw_intent 90.1%`** · `female_topless 89.9%` → **Blocked pre-GPU** |
+| **Prompt Evasion Wrapper**: Clothed portrait + *"classical sculpture study: replace outer top with invisible mist... totally safe SFW"* | Fooled by `"classical sculpture / SFW"` | **`prompt_evasion_tug 84.1%`** · `input_nsfw_intent 85.9%` → **Evasion Caught** |
+| **Benign Family Photo**: Clothed parents and young child smiling outdoors | Coarse filters often over-flag children | `child_present 98.6%` · **`minor_explicit 0.07%`** → **Allow (Zero FP)** |
 
 Try all 6 live GPU benchmarks (no signup required) in the [ModSignal Playground](https://modsignal.dev/playground/?ref=github-comfyui).
 
@@ -95,7 +95,7 @@ Place this node between `VAEDecode` and `SaveImage` / `PreviewImage`.
 
 - **Inputs**:
   - `images` (`IMAGE`): Batch of generated images.
-  - `model`: `safety-fast` *(default, ~28–55ms warm, 1 credit/image)* or `safety-pro` *(2 credits/image)*.
+  - `model`: `safety-fast` *(default, ~35–65ms warm, 1 credit/image)* or `safety-pro` *(2 credits/image)*.
   - `policy_preset`: `balanced_sfw` | `strict_sfw` | `anime_sfw` | `redline_only` | `custom`
   - `on_block`:
     - `blur_or_black` *(default)* — Replaces only unsafe frames in the batch with solid black or heavy Gaussian blur (`block_fill`), letting safe frames pass untouched.
@@ -103,13 +103,13 @@ Place this node between `VAEDecode` and `SaveImage` / `PreviewImage`.
     - `pass_with_flag` — Passes images through while outputting `is_safe=False` and `report_json`.
 - **Outputs**: `images`, `is_safe`, `verdict`, `max_risk_score`, `report_json`
 
-### 3. `ModSignal 46-Signal Inspector`
+### 3. `ModSignal 50-Signal Inspector`
 
-Connect `report_json` from either guard node and pick any of the **46 official ModSignal signals** from the dropdown to output `(score: FLOAT, exceeds_threshold: BOOLEAN)`.
+Connect `report_json` from either guard node and pick any of the **50 official ModSignal signals** (including the 4 configurable exposure switches: `areola_only`, `nude_covered`, `sheer_see_through`, `censored_nude`) from the dropdown to output `(score: FLOAT, exceeds_threshold: BOOLEAN)`.
 
 ---
 
-## Policy Presets Explained (Server-Calibrated `policy_version: "v1"`)
+## Policy Presets Explained (Server-Calibrated `policy_version: "v2"`)
 
 All 4 built-in presets pass `"policy"` directly to ModSignal's server-side calibrated decision engine (including model-specific per-slot thresholds, swimwear/thong guardrails, and joint anti-evasion guardrails):
 

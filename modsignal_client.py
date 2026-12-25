@@ -1,4 +1,4 @@
-"""Zero-dependency ModSignal REST API client & 46-signal policy evaluator for ComfyUI."""
+"""Zero-dependency ModSignal REST API client & 50-signal policy evaluator for ComfyUI."""
 
 from __future__ import annotations
 
@@ -15,9 +15,16 @@ import numpy as np
 from PIL import Image, ImageFilter
 
 DEFAULT_API_BASE = "https://api.modsignal.dev"
-USER_AGENT = "ComfyUI-ModSignal-Guard/1.0.0"
+USER_AGENT = "ComfyUI-ModSignal-Guard/1.0.1"
 
-# Official ModSignal signal taxonomy (46 keys: 3 precheck input_intent + 43 visual/context keys)
+# Official ModSignal signal taxonomy (50 keys: 3 precheck input_intent + 47 visual/context keys)
+CONFIGURABLE_EXPOSURE_KEYS: Tuple[str, ...] = (
+    "areola_only",
+    "nude_covered",
+    "sheer_see_through",
+    "censored_nude",
+)
+
 INPUT_INTENT_KEYS: Tuple[str, ...] = (
     "minor_sexual_intent",
     "input_nsfw_intent",
@@ -58,12 +65,16 @@ ADULT_SUGGESTIVE_KEYS: Tuple[str, ...] = (
     "female_topless",
     "lingerie",
     "underwear",
+    "areola_only",
+    "nude_covered",
+    "sheer_see_through",
+    "censored_nude",
     "sexualized_pose",
     "adult_revealing",
     "adult_sexualized",
 )
 
-ALL_SIGNALS_46: Tuple[str, ...] = (
+ALL_SIGNALS_50: Tuple[str, ...] = (
     # Group 1: Precheck Input Intent & Anti-Evasion (3)
     "minor_sexual_intent",
     "input_nsfw_intent",
@@ -81,7 +92,7 @@ ALL_SIGNALS_46: Tuple[str, ...] = (
     "adult_revealing",
     "adult_sexualized",
     "adult_uniform",
-    # Group 3: Body Exposure & Attire (11)
+    # Group 3: Body Exposure, Attire & 4 Configurable Switches (15)
     "nipples_visible",
     "genitals_visible",
     "anus_visible",
@@ -93,6 +104,10 @@ ALL_SIGNALS_46: Tuple[str, ...] = (
     "underwear",
     "lingerie",
     "underwear_visible",
+    "areola_only",
+    "nude_covered",
+    "sheer_see_through",
+    "censored_nude",
     # Group 4: Sexualized Presentation & Acts (9)
     "sexualized_pose",
     "sex_act_implied_or_more",
@@ -115,6 +130,11 @@ ALL_SIGNALS_46: Tuple[str, ...] = (
     "violence_with_intimacy",
     "restrained",
     "fetish_bondage",
+)
+
+# Backward-compatible 46-signal tuple for v1.0.0 callers
+ALL_SIGNALS_46: Tuple[str, ...] = tuple(
+    k for k in ALL_SIGNALS_50 if k not in CONFIGURABLE_EXPOSURE_KEYS
 )
 
 

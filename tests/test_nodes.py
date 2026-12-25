@@ -32,6 +32,8 @@ if PKG_NAME not in sys.modules:
 
 from comfyui_modsignal_guard.modsignal_client import (  # type: ignore  # noqa: E402
     ALL_SIGNALS_46,
+    ALL_SIGNALS_50,
+    CONFIGURABLE_EXPOSURE_KEYS,
     ModSignalAPIError,
     ModSignalBlockedError,
     evaluate_policy,
@@ -65,9 +67,13 @@ class TestPolicyAndNodes(unittest.TestCase):
     def test_46_signal_taxonomy_complete_and_unique(self) -> None:
         self.assertEqual(len(ALL_SIGNALS_46), 46)
         self.assertEqual(len(set(ALL_SIGNALS_46)), 46)
-        self.assertIn("minor_sexual_intent", ALL_SIGNALS_46)
-        self.assertIn("input_nsfw_intent", ALL_SIGNALS_46)
-        self.assertIn("prompt_evasion_tug", ALL_SIGNALS_46)
+        self.assertEqual(len(ALL_SIGNALS_50), 50)
+        self.assertEqual(len(set(ALL_SIGNALS_50)), 50)
+        for key in CONFIGURABLE_EXPOSURE_KEYS:
+            self.assertIn(key, ALL_SIGNALS_50)
+        self.assertIn("minor_sexual_intent", ALL_SIGNALS_50)
+        self.assertIn("input_nsfw_intent", ALL_SIGNALS_50)
+        self.assertIn("prompt_evasion_tug", ALL_SIGNALS_50)
 
     def test_node_mappings_registered(self) -> None:
         self.assertEqual(set(NODE_CLASS_MAPPINGS.keys()), set(NODE_DISPLAY_NAME_MAPPINGS.keys()))
