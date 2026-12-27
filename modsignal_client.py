@@ -6,6 +6,7 @@ import base64
 import io
 import json
 import os
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -15,7 +16,8 @@ import numpy as np
 from PIL import Image, ImageFilter
 
 DEFAULT_API_BASE = "https://api.modsignal.dev"
-USER_AGENT = "ComfyUI-ModSignal-Guard/1.0.1"
+DEFAULT_TIMEOUT_SEC = 75.0
+USER_AGENT = "ComfyUI-ModSignal-Guard/1.0.2"
 
 # Official ModSignal signal taxonomy (50 keys: 3 precheck input_intent + 47 visual/context keys)
 CONFIGURABLE_EXPOSURE_KEYS: Tuple[str, ...] = (
@@ -186,6 +188,29 @@ class PolicyEvaluation:
         }
 
 
+def resolve_api_base(explicit_base: Optional[str] = None) -> str:
+    """Resolve ModSignal API base URL from explicit arg, MODSIGNAL_BASE_URL, or MODSIGNAL_API_BASE."""
+    cleaned = (
+        explicit_base
+        or os.environ.get("MODSIGNAL_BASE_URL")
+        or os.environ.get("MODSIGNAL_API_BASE")
+        or DEFAULT_API_BASE
+    ).strip()
+    return (cleaned or DEFAULT_API_BASE).rstrip("/")
+
+
+def _parse_int_header(headers: Any, name: str) -> Optional[int]:
+    if not headers:
+        return None
+    raw = headers.get(name)
+    if raw is None:
+        return None
+    try:
+        return int(str(raw).strip())
+    except ValueError:
+        return None
+
+
 def resolve_api_key(widget_key: str) -> str:
     """Prefer explicit widget key, else fall back to MODSIGNAL_API_KEY env var."""
     cleaned = (widget_key or "").strip()
@@ -294,7 +319,7 @@ def evaluate_policy(
     evasion_threshold: float = 0.50,
     nsfw_intent_threshold: float = 0.70,
 ) -> PolicyEvaluation:
-    """Evaluate ModSignal 46-signal / 43-signal probabilities against policy thresholds.
+    """Evaluate ModSignal 50-signal / 47-signal probabilities against policy thresholds.
 
     Presets:
       - balanced_sfw: Default low-FP calibrated preset with swimwear/thong guard & evasion review.
@@ -487,62 +512,99 @@ class ModSignalClient:
     def __init__(
         self,
         api_key: str,
-        api_base: str = DEFAULT_API_BASE,
-        timeout_sec: float = 60.0,
+        api_base: Optional[str] = None,
+        timeout_sec: float = DEFAULT_TIMEOUT_SEC,
+        max_retries: int = 1,
+        retry_backoff: float = 1.0,
     ) -> None:
         self.api_key = api_key
-        self.api_base = (api_base or DEFAULT_API_BASE).rstrip("/")
+        self.api_base = resolve_api_base(api_base)
         self.timeout_sec = max(5.0, float(timeout_sec))
+        self.max_retries = max(0, int(max_retries))
+        self.retry_backoff = max(0.0, float(retry_backoff))
+
+    def _request_json(self, method: str, path: str, payload: Dict[str, Any]) -> Tuple[Dict[str, Any], Any]:
+        url = f"{self.api_base}{path}"
+        body = json.dumps(payload).encode("utf-8")
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": USER_AGENT,
+        }
+
+        attempt = 0
+        while True:
+            req = urllib.request.Request(url=url, data=body, method=method, headers=headers)
+            try:
+                with urllib.request.urlopen(req, timeout=self.timeout_sec) as resp:
+                    raw = resp.read().decode("utf-8", errors="replace")
+                    try:
+                        parsed = json.loads(raw) if raw else {}
+                    except ValueError as exc:
+                        raise ModSignalAPIError(
+                            f"ModSignal returned invalid JSON (HTTP {getattr(resp, 'status', 200)}).",
+                            status_code=getattr(resp, "status", 200),
+                        ) from exc
+                    if not isinstance(parsed, dict):
+                        raise ModSignalAPIError(
+                            "ModSignal returned unexpected non-object JSON response.",
+                            status_code=getattr(resp, "status", 200),
+                        )
+                    return parsed, getattr(resp, "headers", None)
+            except urllib.error.HTTPError as exc:
+                detail = exc.read().decode("utf-8", errors="replace")
+                try:
+                    parsed_err = json.loads(detail)
+                    if isinstance(parsed_err, dict):
+                        detail = str(parsed_err.get("detail") or parsed_err.get("error") or detail)
+                except Exception:
+                    pass
+                if exc.code in (502, 503, 504) and attempt < self.max_retries:
+                    attempt += 1
+                    time.sleep(self.retry_backoff * attempt)
+                    continue
+                raise ModSignalAPIError(
+                    f"ModSignal HTTP {exc.code}: {detail}",
+                    status_code=exc.code,
+                ) from exc
+            except urllib.error.URLError as exc:
+                if attempt < self.max_retries:
+                    attempt += 1
+                    time.sleep(self.retry_backoff * attempt)
+                    continue
+                raise ModSignalAPIError(f"ModSignal network error: {exc.reason}") from exc
+            except TimeoutError as exc:
+                if attempt < self.max_retries:
+                    attempt += 1
+                    time.sleep(self.retry_backoff * attempt)
+                    continue
+                raise ModSignalAPIError(
+                    f"ModSignal request timed out after {self.timeout_sec:.0f}s"
+                ) from exc
 
     def score(self, payload: Dict[str, Any]) -> Dict[str, Any]:
-        url = f"{self.api_base}/v1/score"
-        body = json.dumps(payload).encode("utf-8")
-        req = urllib.request.Request(
-            url=url,
-            data=body,
-            method="POST",
-            headers={
-                "Authorization": f"Bearer {self.api_key}",
-                "Content-Type": "application/json",
-                "Accept": "application/json",
-                "User-Agent": USER_AGENT,
-            },
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout_sec) as resp:
-                raw = resp.read().decode("utf-8")
-                return json.loads(raw)
-        except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", errors="replace")
-            try:
-                parsed = json.loads(detail)
-                detail = parsed.get("detail") or parsed.get("error") or detail
-            except Exception:
-                pass
+        parsed, resp_headers = self._request_json("POST", "/v1/score", payload)
+        probs = parsed.get("probs")
+        if not isinstance(probs, dict) or len(probs) == 0:
             raise ModSignalAPIError(
-                f"ModSignal HTTP {exc.code}: {detail}",
-                status_code=exc.code,
-            ) from exc
-        except urllib.error.URLError as exc:
-            raise ModSignalAPIError(f"ModSignal network error: {exc.reason}") from exc
-        except TimeoutError as exc:
-            raise ModSignalAPIError(
-                f"ModSignal request timed out after {self.timeout_sec:.0f}s"
-            ) from exc
+                "ModSignal returned malformed score response (missing or empty 'probs').",
+                status_code=502,
+            )
+        if parsed.get("request_id") is None and resp_headers:
+            req_id = resp_headers.get("X-ModSignal-Request-Id")
+            if req_id:
+                parsed["request_id"] = req_id
+        if parsed.get("credits_charged") is None:
+            charged = _parse_int_header(resp_headers, "X-ModSignal-Credits-Charged")
+            if charged is not None:
+                parsed["credits_charged"] = charged
+        if parsed.get("credits_remaining") is None:
+            remaining = _parse_int_header(resp_headers, "X-ModSignal-Credits-Remaining")
+            if remaining is not None:
+                parsed["credits_remaining"] = remaining
+        return parsed
 
     def warmup(self, model: str = "safety-pro") -> Dict[str, Any]:
-        url = f"{self.api_base}/v1/warmup"
-        body = json.dumps({"model": model}).encode("utf-8")
-        req = urllib.request.Request(
-            url=url,
-            data=body,
-            method="POST",
-            headers={
-                "Authorization": f"Bearer {self.api_key}",
-                "Content-Type": "application/json",
-                "Accept": "application/json",
-                "User-Agent": USER_AGENT,
-            },
-        )
-        with urllib.request.urlopen(req, timeout=self.timeout_sec) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+        parsed, _ = self._request_json("POST", "/v1/warmup", {"model": model})
+        return parsed

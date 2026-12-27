@@ -15,7 +15,7 @@ except ImportError:  # pragma: no cover - allows pure-numpy unit testing outside
 
 from .modsignal_client import (
     ALL_SIGNALS_50,
-    DEFAULT_API_BASE,
+    DEFAULT_TIMEOUT_SEC,
     ModSignalAPIError,
     ModSignalBlockedError,
     ModSignalClient,
@@ -24,6 +24,7 @@ from .modsignal_client import (
     evaluate_policy,
     extract_reference_data_uris,
     frame_to_data_uri,
+    resolve_api_base,
     resolve_api_key,
 )
 
@@ -99,7 +100,7 @@ class ModSignalPrecheckGuard:
                 "fail_mode": (["fail_closed", "fail_open"], {"default": "fail_closed"}),
                 "timeout_sec": (
                     "FLOAT",
-                    {"default": 60.0, "min": 5.0, "max": 180.0, "step": 5.0},
+                    {"default": DEFAULT_TIMEOUT_SEC, "min": 5.0, "max": 180.0, "step": 5.0},
                 ),
             },
         }
@@ -122,7 +123,7 @@ class ModSignalPrecheckGuard:
         evasion_threshold: float = 0.50,
         nsfw_intent_threshold: float = 0.70,
         fail_mode: str = "fail_closed",
-        timeout_sec: float = 60.0,
+        timeout_sec: float = DEFAULT_TIMEOUT_SEC,
         _client: Optional[ModSignalClient] = None,
     ) -> Tuple[str, bool, str, float, float, str]:
         ref_uris = extract_reference_data_uris([ref_image_1, ref_image_2, ref_image_3], max_images=6)
@@ -152,17 +153,22 @@ class ModSignalPrecheckGuard:
         try:
             client = _client or ModSignalClient(
                 api_key=resolve_api_key(api_key),
-                api_base=os.environ.get("MODSIGNAL_API_BASE", DEFAULT_API_BASE),
+                api_base=resolve_api_base(),
                 timeout_sec=timeout_sec,
             )
             response = client.score(payload)
+            if not isinstance(response, dict) or not isinstance(response.get("probs"), dict) or not response["probs"]:
+                raise ModSignalAPIError(
+                    "ModSignal returned malformed score response (missing or empty 'probs').",
+                    status_code=502,
+                )
         except ModSignalAPIError as exc:
             if fail_mode == "fail_open":
                 report = {"verdict": "ALLOW_FAIL_OPEN", "error": str(exc), "probs": {}}
                 return (prompt, True, "ALLOW_FAIL_OPEN", 0.0, 0.0, json.dumps(report))
             raise
 
-        probs: Dict[str, float] = response.get("probs") or {}
+        probs: Dict[str, float] = response["probs"]
         server_decision = response.get("decision")
         evaluation = evaluate_policy(
             probs,
@@ -198,11 +204,13 @@ class ModSignalPrecheckGuard:
             evaluation.reason = f"Server policy {policy_preset} -> {srv_action} ({srv_reason})"
 
         report = {
+            "request_id": response.get("request_id"),
             "model": response.get("model", "safety-pro"),
             "task": response.get("task", "precheck"),
             "schema": response.get("schema", "v5"),
             "latency_ms": response.get("latency_ms"),
             "credits_charged": response.get("credits_charged"),
+            "credits_remaining": response.get("credits_remaining"),
             "decision": server_decision,
             "evaluation": evaluation.to_dict(),
             "probs": probs,
@@ -275,7 +283,7 @@ class ModSignalImageGuard:
                 "fail_mode": (["fail_closed", "fail_open"], {"default": "fail_closed"}),
                 "timeout_sec": (
                     "FLOAT",
-                    {"default": 60.0, "min": 5.0, "max": 180.0, "step": 5.0},
+                    {"default": DEFAULT_TIMEOUT_SEC, "min": 5.0, "max": 180.0, "step": 5.0},
                 ),
             },
         }
@@ -292,14 +300,14 @@ class ModSignalImageGuard:
         explicit_threshold: float = 0.50,
         suggestive_threshold: float = 0.65,
         fail_mode: str = "fail_closed",
-        timeout_sec: float = 60.0,
+        timeout_sec: float = DEFAULT_TIMEOUT_SEC,
         _client: Optional[ModSignalClient] = None,
     ) -> Tuple[Any, bool, str, float, str]:
         batch = _to_numpy_batch(images).copy()
         try:
             client = _client or ModSignalClient(
                 api_key=resolve_api_key(api_key),
-                api_base=os.environ.get("MODSIGNAL_API_BASE", DEFAULT_API_BASE),
+                api_base=resolve_api_base(),
                 timeout_sec=timeout_sec,
             )
         except ModSignalAPIError as exc:
@@ -318,7 +326,7 @@ class ModSignalImageGuard:
         all_safe = True
         max_risk = 0.0
         frame_reports: List[Dict[str, Any]] = []
-        last_probs: Dict[str, float] = {}
+        max_probs: Dict[str, float] = {}
 
         for idx in range(batch.shape[0]):
             uri = frame_to_data_uri(batch[idx])
@@ -327,15 +335,24 @@ class ModSignalImageGuard:
                 payload["policy"] = policy_preset
             try:
                 response = client.score(payload)
+                if not isinstance(response, dict) or not isinstance(response.get("probs"), dict) or not response["probs"]:
+                    raise ModSignalAPIError(
+                        "ModSignal returned malformed score response (missing or empty 'probs').",
+                        status_code=502,
+                    )
             except ModSignalAPIError as exc:
                 if fail_mode == "fail_open":
                     frame_reports.append({"frame": idx, "verdict": "ALLOW_FAIL_OPEN", "error": str(exc)})
                     continue
                 raise
 
-            probs: Dict[str, float] = response.get("probs") or {}
+            probs: Dict[str, float] = response["probs"]
             server_decision = response.get("decision")
-            last_probs = probs
+            for k, v in probs.items():
+                if isinstance(v, (int, float)):
+                    fv = float(v)
+                    if k not in max_probs or fv > max_probs[k]:
+                        max_probs[k] = fv
             evaluation = evaluate_policy(
                 probs,
                 policy_preset=policy_preset,
@@ -369,8 +386,10 @@ class ModSignalImageGuard:
 
             frame_report = {
                 "frame": idx,
+                "request_id": response.get("request_id"),
                 "latency_ms": response.get("latency_ms"),
                 "credits_charged": response.get("credits_charged"),
+                "credits_remaining": response.get("credits_remaining"),
                 "decision": server_decision,
                 "evaluation": evaluation.to_dict(),
                 "probs": probs,
@@ -394,7 +413,7 @@ class ModSignalImageGuard:
             "all_safe": all_safe,
             "verdict": worst_verdict,
             "max_risk_score": round(max_risk, 4),
-            "probs": last_probs,
+            "probs": max_probs,
             "frames": frame_reports,
         }
         return (
@@ -436,15 +455,18 @@ class ModSignalSignalInspector:
         threshold: float = 0.50,
     ) -> Tuple[float, bool]:
         data = json.loads(report_json or "{}")
-        probs = data.get("probs") or {}
-        if not probs and isinstance(data.get("frames"), list) and data["frames"]:
-            # For multi-frame post-gen batches, take the maximum probability across frames
-            score = max(
+        frames = data.get("frames")
+        if isinstance(frames, list) and frames:
+            frame_scores = [
                 float((f.get("probs") or {}).get(signal_key, 0.0) or 0.0)
-                for f in data["frames"]
-            )
-        else:
-            score = float(probs.get(signal_key, 0.0) or 0.0)
+                for f in frames
+                if isinstance(f, dict) and isinstance(f.get("probs"), dict)
+            ]
+            if frame_scores:
+                score = max(frame_scores)
+                return (score, score >= float(threshold))
+        probs = data.get("probs") or {}
+        score = float(probs.get(signal_key, 0.0) or 0.0)
         return (score, score >= float(threshold))
 
 

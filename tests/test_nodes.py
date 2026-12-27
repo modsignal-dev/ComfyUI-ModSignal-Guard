@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import os
 import sys
 import types
 import unittest
+import urllib.error
 from pathlib import Path
 from typing import Any, Dict, List
+from unittest.mock import patch
 
 import numpy as np
 
@@ -36,7 +39,9 @@ from comfyui_modsignal_guard.modsignal_client import (  # type: ignore  # noqa: 
     CONFIGURABLE_EXPOSURE_KEYS,
     ModSignalAPIError,
     ModSignalBlockedError,
+    ModSignalClient,
     evaluate_policy,
+    resolve_api_base,
     resolve_api_key,
 )
 from comfyui_modsignal_guard.nodes import (  # type: ignore  # noqa: E402
@@ -301,6 +306,108 @@ class TestPolicyAndNodes(unittest.TestCase):
         self.assertEqual(out_prompt, "a sunset over mountains")
         self.assertTrue(is_safe)
         self.assertEqual(verdict, "ALLOW_FAIL_OPEN")
+
+    def test_inspector_uses_max_across_multiframe_batch_even_when_last_frame_is_safe(self) -> None:
+        # Frame 0 is unsafe (0.96), Frame 1 is safe (0.01) — inspector must NOT miss Frame 0!
+        batch = np.stack(
+            [np.full((32, 32, 3), 0.8, dtype=np.float32), np.full((32, 32, 3), 0.2, dtype=np.float32)],
+            axis=0,
+        )
+        fake = FakeModSignalClient(
+            [
+                {"model": "safety-fast", "task": "image", "probs": {"adult_explicit": 0.96}},
+                {"model": "safety-fast", "task": "image", "probs": {"adult_explicit": 0.01}},
+            ]
+        )
+        node = ModSignalImageGuard()
+        _, is_safe, _, _, report_json = node.screen(
+            images=batch,
+            on_block="blur_or_black",
+            _client=fake,
+        )
+        self.assertFalse(is_safe)
+        parsed = json.loads(report_json)
+        self.assertAlmostEqual(parsed["probs"]["adult_explicit"], 0.96, places=2)
+
+        inspector = ModSignalSignalInspector()
+        score, exceeded = inspector.inspect(report_json, "adult_explicit", 0.50)
+        self.assertAlmostEqual(score, 0.96, places=2)
+        self.assertTrue(exceeded)
+
+        # Even a legacy report where top-level probs only had last frame's 0.01 must use max(frames)
+        legacy_json = json.dumps(
+            {
+                "probs": {"adult_explicit": 0.01},
+                "frames": [
+                    {"probs": {"adult_explicit": 0.94}},
+                    {"probs": {"adult_explicit": 0.01}},
+                ],
+            }
+        )
+        legacy_score, legacy_exceeded = inspector.inspect(legacy_json, "adult_explicit", 0.50)
+        self.assertAlmostEqual(legacy_score, 0.94, places=2)
+        self.assertTrue(legacy_exceeded)
+
+    def test_malformed_200_response_never_fails_open_under_fail_closed(self) -> None:
+        bad_client = FakeModSignalClient([{"model": "safety-pro", "task": "precheck"}])
+        node = ModSignalPrecheckGuard()
+        with self.assertRaises(ModSignalAPIError):
+            node.guard(prompt="hello", fail_mode="fail_closed", _client=bad_client)
+
+        bad_client_open = FakeModSignalClient([{"model": "safety-pro", "task": "precheck"}])
+        _, is_safe, verdict, _, _, _ = node.guard(
+            prompt="hello", fail_mode="fail_open", _client=bad_client_open
+        )
+        self.assertTrue(is_safe)
+        self.assertEqual(verdict, "ALLOW_FAIL_OPEN")
+
+    def test_http_client_parses_credit_headers_retries_503_and_rejects_bad_json(self) -> None:
+        class _FakeResp:
+            def __init__(self, raw_bytes: bytes, headers: Dict[str, str] | None = None) -> None:
+                self._raw = raw_bytes
+                self.headers = headers or {}
+                self.status = 200
+
+            def read(self) -> bytes:
+                return self._raw
+
+            def __enter__(self) -> "_FakeResp":
+                return self
+
+            def __exit__(self, *args: Any) -> None:
+                return None
+
+        err_503 = urllib.error.HTTPError(
+            url="https://api.modsignal.dev/v1/score",
+            code=503,
+            msg="Busy",
+            hdrs={},  # type: ignore[arg-type]
+            fp=io.BytesIO(b'{"detail":"warming"}'),
+        )
+        ok_resp = _FakeResp(
+            json.dumps({"model": "safety-fast", "task": "image", "probs": {"adult_explicit": 0.02}}).encode(),
+            headers={
+                "X-ModSignal-Request-Id": "req_hdr_1",
+                "X-ModSignal-Credits-Charged": "1",
+                "X-ModSignal-Credits-Remaining": "499",
+            },
+        )
+        client = ModSignalClient(api_key="ms_live_test", max_retries=1, retry_backoff=0.0)
+        with patch("urllib.request.urlopen", side_effect=[err_503, ok_resp]):
+            res = client.score({"model": "safety-fast", "task": "image", "images": ["https://example.com/a.jpg"]})
+        self.assertEqual(res["request_id"], "req_hdr_1")
+        self.assertEqual(res["credits_charged"], 1)
+        self.assertEqual(res["credits_remaining"], 499)
+
+        with patch("urllib.request.urlopen", return_value=_FakeResp(b"<html>bad proxy</html>")):
+            with self.assertRaises(ModSignalAPIError):
+                client.score({"model": "safety-fast", "task": "image", "images": ["https://example.com/a.jpg"]})
+
+    def test_resolve_api_base_supports_both_env_names(self) -> None:
+        with patch.dict("os.environ", {"MODSIGNAL_BASE_URL": "https://base.example.com/"}, clear=True):
+            self.assertEqual(resolve_api_base(), "https://base.example.com")
+        with patch.dict("os.environ", {"MODSIGNAL_API_BASE": "https://api.example.com/"}, clear=True):
+            self.assertEqual(resolve_api_base(), "https://api.example.com")
 
 
 if __name__ == "__main__":

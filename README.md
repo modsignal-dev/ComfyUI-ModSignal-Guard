@@ -38,10 +38,10 @@ Try all 6 live GPU benchmarks (no signup required) in the [ModSignal Playground]
 ### Option 1: Comfy Registry / Comfy CLI (Recommended)
 
 ```bash
-comfy node registry-install comfyui-modsignal-guard
+comfy node install comfyui-modsignal-guard
 ```
 
-*(Also published on [Comfy Registry](https://registry.comfy.org/publishers/modsignal/nodes/comfyui-modsignal-guard) for one-click install via ComfyUI-Manager.)*
+*(Also published on [Comfy Registry](https://registry.comfy.org/publishers/modsignal/nodes/comfyui-modsignal-guard) for one-click install via ComfyUI-Manager, or `comfy node registry-install comfyui-modsignal-guard`.)*
 
 ### Option 2: Git Clone
 
