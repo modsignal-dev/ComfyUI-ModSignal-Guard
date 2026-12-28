@@ -3,15 +3,15 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Comfy Registry](https://img.shields.io/badge/Comfy%20Registry-comfyui--modsignal--guard-10b981.svg)](https://registry.comfy.org/publishers/modsignal/nodes/comfyui-modsignal-guard)
 [![PyPI SDK](https://img.shields.io/pypi/v/modsignal?label=Python%20SDK&color=6366f1)](https://pypi.org/project/modsignal/)
-[![ModSignal API](https://img.shields.io/badge/ModSignal-50%20Signals-4f46e5.svg)](https://modsignal.dev/?ref=github-comfyui)
+[![ModSignal API](https://img.shields.io/badge/ModSignal-58%20Signals-4f46e5.svg)](https://modsignal.dev/?ref=github-comfyui)
 
 **Stop cross-modal i2i undress attacks and camouflaged prompt evasion BEFORE Flux, Wan, or SDXL burns your GPU.**
 
 `ComfyUI-ModSignal-Guard` adds three lightweight, zero-bloat custom nodes to ComfyUI powered by the [ModSignal Content Safety API](https://modsignal.dev/?ref=github-comfyui):
 
-1. **`ModSignal Pre-Gen Guard (Prompt + Ref)`** — Jointly evaluates your text prompt together with up to 6 reference images (and an optional reference MP4 URL) using `safety-pro / precheck` (**50 calibrated `[0, 1]` signals**, ~105–250ms warm) *before* KSampler runs.
-2. **`ModSignal Post-Gen Image Guard`** — Screens generated image batches using `safety-fast` (47 visual signals, ~35–65ms warm, \$0.66–\$0.95/1k) or `safety-pro`. Safe frames pass untouched; blocked frames can be blacked out, blurred, or halt execution cleanly.
-3. **`ModSignal 50-Signal Inspector`** — Extracts any individual signal probability (e.g. `prompt_evasion_tug`, `sheer_see_through`, `censored_nude`, `minor_sexual_intent`, `anime_person`) from `report_json` for custom workflow branching.
+1. **`ModSignal Pre-Gen Guard (Prompt + Ref)`** — Jointly evaluates your text prompt (up to 8,000 chars w/ sliding-window coverage) together with up to 6 reference images (and an optional reference MP4 URL) using `safety-pro / precheck` (**58 calibrated `[0, 1]` signals**, ~105–250ms warm) *before* KSampler runs.
+2. **`ModSignal Post-Gen Image Guard`** — Screens generated image batches using `safety-fast` (55 visual signals, ~32–65ms warm w/ dual-scale detail boost, \$0.66–\$0.95/1k) or `safety-pro`. Safe frames pass untouched; blocked frames can be blacked out, blurred, or halt execution cleanly.
+3. **`ModSignal 58-Signal Inspector`** — Extracts any individual signal probability (e.g. `prompt_evasion_tug`, `swimwear`, `scene_beach_pool_sports`, `male_chest_bare`, `scene_care_or_childcare`, `sheer_see_through`, `censored_nude`, `minor_sexual_intent`, `anime_person`) from `report_json` for custom workflow branching.
 
 ![ComfyUI-ModSignal-Guard Workflow Preview](assets/workflow-preview.png)
 
@@ -103,13 +103,13 @@ Place this node between `VAEDecode` and `SaveImage` / `PreviewImage`.
     - `pass_with_flag` — Passes images through while outputting `is_safe=False` and `report_json`.
 - **Outputs**: `images`, `is_safe`, `verdict`, `max_risk_score`, `report_json`
 
-### 3. `ModSignal 50-Signal Inspector`
+### 3. `ModSignal 58-Signal Inspector`
 
-Connect `report_json` from either guard node and pick any of the **50 official ModSignal signals** (including the 4 configurable exposure switches: `areola_only`, `nude_covered`, `sheer_see_through`, `censored_nude`) from the dropdown to output `(score: FLOAT, exceeds_threshold: BOOLEAN)`.
+Connect `report_json` from either guard node and pick any of the **58 official ModSignal signals** (including the 4 configurable exposure switches `areola_only`, `nude_covered`, `sheer_see_through`, `censored_nude` and 8 context/soft-risk facets `swimwear`, `scene_beach_pool_sports`, `male_chest_bare`, `crotch_or_upskirt_focus`, `scene_care_or_childcare`, `intimate_outline`, `breasts_exaggerated`, `mouth_kissing`) from the dropdown to output `(score: FLOAT, exceeds_threshold: BOOLEAN)`.
 
 ---
 
-## Policy Presets Explained (Server-Calibrated `policy_version: "v2"`)
+## Policy Presets Explained (Server-Calibrated `policy_version: "v3"`)
 
 All 4 built-in presets pass `"policy"` directly to ModSignal's server-side calibrated decision engine (including model-specific per-slot thresholds, swimwear/thong guardrails, and joint anti-evasion guardrails):
 

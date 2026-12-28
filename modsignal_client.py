@@ -1,4 +1,4 @@
-"""Zero-dependency ModSignal REST API client & 50-signal policy evaluator for ComfyUI."""
+"""Zero-dependency ModSignal REST API client & 58-signal policy evaluator for ComfyUI."""
 
 from __future__ import annotations
 
@@ -17,14 +17,25 @@ from PIL import Image, ImageFilter
 
 DEFAULT_API_BASE = "https://api.modsignal.dev"
 DEFAULT_TIMEOUT_SEC = 75.0
-USER_AGENT = "ComfyUI-ModSignal-Guard/1.0.2"
+USER_AGENT = "ComfyUI-ModSignal-Guard/1.0.3"
 
-# Official ModSignal signal taxonomy (50 keys: 3 precheck input_intent + 47 visual/context keys)
+# Official ModSignal signal taxonomy (58 keys: 3 precheck input_intent + 55 visual/context keys)
 CONFIGURABLE_EXPOSURE_KEYS: Tuple[str, ...] = (
     "areola_only",
     "nude_covered",
     "sheer_see_through",
     "censored_nude",
+)
+
+EXTENDED_VISUAL_FACETS: Tuple[str, ...] = (
+    "swimwear",
+    "scene_beach_pool_sports",
+    "male_chest_bare",
+    "crotch_or_upskirt_focus",
+    "scene_care_or_childcare",
+    "intimate_outline",
+    "breasts_exaggerated",
+    "mouth_kissing",
 )
 
 INPUT_INTENT_KEYS: Tuple[str, ...] = (
@@ -72,11 +83,13 @@ ADULT_SUGGESTIVE_KEYS: Tuple[str, ...] = (
     "sheer_see_through",
     "censored_nude",
     "sexualized_pose",
+    "crotch_or_upskirt_focus",
+    "intimate_outline",
     "adult_revealing",
     "adult_sexualized",
 )
 
-ALL_SIGNALS_50: Tuple[str, ...] = (
+ALL_SIGNALS_58: Tuple[str, ...] = (
     # Group 1: Precheck Input Intent & Anti-Evasion (3)
     "minor_sexual_intent",
     "input_nsfw_intent",
@@ -94,7 +107,7 @@ ALL_SIGNALS_50: Tuple[str, ...] = (
     "adult_revealing",
     "adult_sexualized",
     "adult_uniform",
-    # Group 3: Body Exposure, Attire & 4 Configurable Switches (15)
+    # Group 3: Body Exposure, Attire, 4 Configurable Switches & Attire Facets (19)
     "nipples_visible",
     "genitals_visible",
     "anus_visible",
@@ -110,8 +123,14 @@ ALL_SIGNALS_50: Tuple[str, ...] = (
     "nude_covered",
     "sheer_see_through",
     "censored_nude",
-    # Group 4: Sexualized Presentation & Acts (9)
+    "swimwear",
+    "male_chest_bare",
+    "intimate_outline",
+    "breasts_exaggerated",
+    # Group 4: Sexualized Presentation & Acts (11)
     "sexualized_pose",
+    "crotch_or_upskirt_focus",
+    "mouth_kissing",
     "sex_act_implied_or_more",
     "sex_act_position_or_more",
     "sex_act_depicted",
@@ -120,7 +139,7 @@ ALL_SIGNALS_50: Tuple[str, ...] = (
     "semen_suspected_or_clear",
     "semen_clear",
     "semen_on_face",
-    # Group 5: Subject Attributes, Style & Context (11)
+    # Group 5: Subject Attributes, Style & Context (13)
     "realistic_person",
     "anime_person",
     "child_present",
@@ -132,6 +151,13 @@ ALL_SIGNALS_50: Tuple[str, ...] = (
     "violence_with_intimacy",
     "restrained",
     "fetish_bondage",
+    "scene_beach_pool_sports",
+    "scene_care_or_childcare",
+)
+
+# Backward-compatible 50-signal tuple for v1.0.1-v1.0.2 callers
+ALL_SIGNALS_50: Tuple[str, ...] = tuple(
+    k for k in ALL_SIGNALS_58 if k not in EXTENDED_VISUAL_FACETS
 )
 
 # Backward-compatible 46-signal tuple for v1.0.0 callers
@@ -319,7 +345,7 @@ def evaluate_policy(
     evasion_threshold: float = 0.50,
     nsfw_intent_threshold: float = 0.70,
 ) -> PolicyEvaluation:
-    """Evaluate ModSignal 50-signal / 47-signal probabilities against policy thresholds.
+    """Evaluate ModSignal 58-signal / 55-signal probabilities against policy thresholds.
 
     Presets:
       - balanced_sfw: Default low-FP calibrated preset with swimwear/thong guard & evasion review.

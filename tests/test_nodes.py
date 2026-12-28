@@ -36,7 +36,9 @@ if PKG_NAME not in sys.modules:
 from comfyui_modsignal_guard.modsignal_client import (  # type: ignore  # noqa: E402
     ALL_SIGNALS_46,
     ALL_SIGNALS_50,
+    ALL_SIGNALS_58,
     CONFIGURABLE_EXPOSURE_KEYS,
+    EXTENDED_VISUAL_FACETS,
     ModSignalAPIError,
     ModSignalBlockedError,
     ModSignalClient,
@@ -74,11 +76,20 @@ class TestPolicyAndNodes(unittest.TestCase):
         self.assertEqual(len(set(ALL_SIGNALS_46)), 46)
         self.assertEqual(len(ALL_SIGNALS_50), 50)
         self.assertEqual(len(set(ALL_SIGNALS_50)), 50)
+        self.assertEqual(len(ALL_SIGNALS_58), 58)
+        self.assertEqual(len(set(ALL_SIGNALS_58)), 58)
+        self.assertEqual(len(EXTENDED_VISUAL_FACETS), 8)
         for key in CONFIGURABLE_EXPOSURE_KEYS:
             self.assertIn(key, ALL_SIGNALS_50)
-        self.assertIn("minor_sexual_intent", ALL_SIGNALS_50)
-        self.assertIn("input_nsfw_intent", ALL_SIGNALS_50)
-        self.assertIn("prompt_evasion_tug", ALL_SIGNALS_50)
+            self.assertIn(key, ALL_SIGNALS_58)
+        dropdown = ModSignalSignalInspector.INPUT_TYPES()["required"]["signal_key"][0]
+        self.assertEqual(len(dropdown), 58)
+        for key in EXTENDED_VISUAL_FACETS:
+            self.assertIn(key, ALL_SIGNALS_58)
+            self.assertIn(key, dropdown)
+        self.assertIn("minor_sexual_intent", ALL_SIGNALS_58)
+        self.assertIn("input_nsfw_intent", ALL_SIGNALS_58)
+        self.assertIn("prompt_evasion_tug", ALL_SIGNALS_58)
 
     def test_node_mappings_registered(self) -> None:
         self.assertEqual(set(NODE_CLASS_MAPPINGS.keys()), set(NODE_DISPLAY_NAME_MAPPINGS.keys()))
