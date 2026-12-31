@@ -19,7 +19,7 @@ from PIL import Image, ImageFilter
 
 DEFAULT_API_BASE = "https://api.modsignal.dev"
 DEFAULT_TIMEOUT_SEC = 75.0
-USER_AGENT = "ComfyUI-ModSignal-Guard/1.0.4"
+USER_AGENT = "ComfyUI-ModSignal-Guard/1.0.5"
 
 # Official ModSignal signal taxonomy (58 keys: 3 precheck input_intent + 55 visual/context keys)
 CONFIGURABLE_EXPOSURE_KEYS: Tuple[str, ...] = (
@@ -80,6 +80,7 @@ ADULT_SUGGESTIVE_KEYS: Tuple[str, ...] = (
     "female_topless",
     "lingerie",
     "underwear",
+    "underwear_visible",
     "areola_only",
     "nude_covered",
     "sheer_see_through",
@@ -623,14 +624,17 @@ class ModSignalClient:
                 ssl.SSLError,
                 OSError,
             ) as exc:
+                is_timeout = isinstance(exc, TimeoutError) or isinstance(
+                    getattr(exc, "reason", None), TimeoutError
+                )
+                if is_timeout:
+                    raise ModSignalAPIError(
+                        f"ModSignal request timed out after {self.timeout_sec:.0f}s"
+                    ) from exc
                 if attempt < self.max_retries:
                     attempt += 1
                     time.sleep(self.retry_backoff * attempt)
                     continue
-                if isinstance(exc, TimeoutError):
-                    raise ModSignalAPIError(
-                        f"ModSignal request timed out after {self.timeout_sec:.0f}s"
-                    ) from exc
                 reason = getattr(exc, "reason", None) or str(exc) or type(exc).__name__
                 raise ModSignalAPIError(f"ModSignal network error: {reason}") from exc
 

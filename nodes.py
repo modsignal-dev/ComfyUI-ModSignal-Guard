@@ -318,9 +318,10 @@ class ModSignalImageGuard:
 
         verdict_rank = {
             "ALLOW": 0,
-            "REVIEW_GREY_ZONE": 1,
-            "BLOCK_EXPLICIT": 2,
-            "BLOCK_CRITICAL": 3,
+            "ALLOW_FAIL_OPEN": 1,
+            "REVIEW_GREY_ZONE": 2,
+            "BLOCK_EXPLICIT": 3,
+            "BLOCK_CRITICAL": 4,
         }
         worst_verdict = "ALLOW"
         all_safe = True
@@ -343,6 +344,8 @@ class ModSignalImageGuard:
             except ModSignalAPIError as exc:
                 if fail_mode == "fail_open":
                     frame_reports.append({"frame": idx, "verdict": "ALLOW_FAIL_OPEN", "error": str(exc)})
+                    if verdict_rank["ALLOW_FAIL_OPEN"] > verdict_rank.get(worst_verdict, 0):
+                        worst_verdict = "ALLOW_FAIL_OPEN"
                     continue
                 raise
 

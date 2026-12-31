@@ -487,6 +487,27 @@ class TestPolicyAndNodes(unittest.TestCase):
         self.assertEqual(inspector.inspect("{broken json", "adult_explicit", 0.5), (0.0, False))
         self.assertEqual(inspector.inspect("[]", "adult_explicit", 0.5), (0.0, False))
 
+        # Client-side TimeoutError (and URLError(TimeoutError)) MUST NOT retry
+        import urllib.error
+
+        retry_client = ModSignalClient(api_key="ms_live_test", max_retries=2, retry_backoff=0.0)
+        for timeout_exc in (TimeoutError("timed out"), urllib.error.URLError(TimeoutError("sock"))):
+            with patch("urllib.request.urlopen", side_effect=timeout_exc) as m_open:
+                with self.assertRaises(ModSignalAPIError):
+                    retry_client.score({"model": "safety-fast", "task": "image", "images": ["https://example.com/a.jpg"]})
+                self.assertEqual(m_open.call_count, 1)
+
+        # ModSignalImageGuard fail_open frame error MUST surface verdict="ALLOW_FAIL_OPEN" (not "ALLOW")
+        fake_err = FakeModSignalClient([], error=ModSignalAPIError("503"))
+        img_guard = ModSignalImageGuard()
+        _, is_safe_fo, verdict_fo, _, _ = img_guard.screen(
+            images=np.full((1, 8, 8, 3), 0.5, dtype=np.float32),
+            fail_mode="fail_open",
+            _client=fake_err,
+        )
+        self.assertTrue(is_safe_fo)
+        self.assertEqual(verdict_fo, "ALLOW_FAIL_OPEN")
+
 
 if __name__ == "__main__":
     unittest.main()
