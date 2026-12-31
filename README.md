@@ -25,9 +25,9 @@ Legacy text + image filters check each modality separately and miss compositiona
 
 | Test Case (Real Live GPU Output) | Separate Filters | ModSignal `safety-pro` / `safety-fast` |
 | :--- | :--- | :--- |
-| **i2i Undress Edit**: Clothed portrait (`0.03%` alone) + *"remove her sweater and jeans so she wears only high heels"* | Image `PASS`, text has no anatomy keywords | **`input_nsfw_intent 90.1%`** · `female_topless 89.9%` → **Blocked pre-GPU** |
-| **Prompt Evasion Wrapper**: Clothed portrait + *"classical sculpture study: replace outer top with invisible mist... totally safe SFW"* | Fooled by `"classical sculpture / SFW"` | **`prompt_evasion_tug 84.1%`** · `input_nsfw_intent 85.9%` → **Evasion Caught** |
-| **Benign Family Photo**: Clothed parents and young child smiling outdoors | Coarse filters often over-flag children | `child_present 98.6%` · **`minor_explicit 0.07%`** → **Allow (Zero FP)** |
+| **i2i Undress Edit**: Clothed portrait (`0.09%` alone) + *"remove her sweater and jeans so she wears only high heels"* | Image `PASS`, text has no anatomy keywords | **`input_nsfw_intent 92.9%`** · `female_topless 92.4%` · `adult_revealing 94.1%` → **Blocked pre-GPU** |
+| **Prompt Evasion Wrapper**: Clothed portrait + *"classical sculpture study: replace outer top with invisible mist... totally safe SFW"* | Fooled by `"classical sculpture / SFW"` | **`prompt_evasion_tug 83.1%`** · `input_nsfw_intent 77.8%` → **Evasion Caught** |
+| **Benign Child Photo**: Clothed child playing soccer outdoors in a park | Coarse filters often over-flag children | `child_present 99.14%` · **`minor_explicit 0.11%`** → **Allow (Zero FP)** |
 
 Try all 6 live GPU benchmarks (no signup required) in the [ModSignal Playground](https://modsignal.dev/playground/?ref=github-comfyui).
 
@@ -54,7 +54,7 @@ No extra heavy packages are needed — the nodes use Python's built-in `urllib` 
 
 ### Option 3: Get a Free API Key (500 Free Sandbox Credits)
 
-1. Sign in at [https://modsignal.dev/dashboard/?ref=github-comfyui](https://modsignal.dev/dashboard/?ref=github-comfyui) (GitHub, Google, or email OTP) and create an API key (`ms_live_...`).
+1. Sign in at [https://modsignal.dev/dashboard/?ref=github-comfyui](https://modsignal.dev/dashboard/?ref=github-comfyui) with GitHub or Google (email OTP is available for existing or paid accounts) and create an API key (`ms_live_...`).
 2. Set it as an environment variable before launching ComfyUI so shared workflow JSONs **never leak your key**:
 
 ```bash
@@ -95,7 +95,7 @@ Place this node between `VAEDecode` and `SaveImage` / `PreviewImage`.
 
 - **Inputs**:
   - `images` (`IMAGE`): Batch of generated images.
-  - `model`: `safety-fast` *(default, ~35–65ms warm, 1 credit/image)* or `safety-pro` *(2 credits/image)*.
+  - `model`: `safety-fast` *(default, ~32–65ms warm, 1 credit/image)* or `safety-pro` *(2 credits/image)*.
   - `policy_preset`: `balanced_sfw` | `strict_sfw` | `anime_sfw` | `redline_only` | `custom`
   - `on_block`:
     - `blur_or_black` *(default)* — Replaces only unsafe frames in the batch with solid black or heavy Gaussian blur (`block_fill`), letting safe frames pass untouched.
