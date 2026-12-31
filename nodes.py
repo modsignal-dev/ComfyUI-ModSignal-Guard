@@ -454,7 +454,12 @@ class ModSignalSignalInspector:
         signal_key: str,
         threshold: float = 0.50,
     ) -> Tuple[float, bool]:
-        data = json.loads(report_json or "{}")
+        try:
+            data = json.loads(report_json or "{}")
+        except (ValueError, TypeError):
+            return (0.0, False)
+        if not isinstance(data, dict):
+            return (0.0, False)
         frames = data.get("frames")
         if isinstance(frames, list) and frames:
             frame_scores = [
@@ -465,7 +470,9 @@ class ModSignalSignalInspector:
             if frame_scores:
                 score = max(frame_scores)
                 return (score, score >= float(threshold))
-        probs = data.get("probs") or {}
+        probs = data.get("probs")
+        if not isinstance(probs, dict):
+            return (0.0, False)
         score = float(probs.get(signal_key, 0.0) or 0.0)
         return (score, score >= float(threshold))
 

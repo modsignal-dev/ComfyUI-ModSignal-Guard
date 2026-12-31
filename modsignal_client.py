@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import base64
+import http.client
 import io
 import json
 import os
+import ssl
 import time
 import urllib.error
 import urllib.request
@@ -17,7 +19,7 @@ from PIL import Image, ImageFilter
 
 DEFAULT_API_BASE = "https://api.modsignal.dev"
 DEFAULT_TIMEOUT_SEC = 75.0
-USER_AGENT = "ComfyUI-ModSignal-Guard/1.0.3"
+USER_AGENT = "ComfyUI-ModSignal-Guard/1.0.4"
 
 # Official ModSignal signal taxonomy (58 keys: 3 precheck input_intent + 55 visual/context keys)
 CONFIGURABLE_EXPOSURE_KEYS: Tuple[str, ...] = (
@@ -252,26 +254,40 @@ def resolve_api_key(widget_key: str) -> str:
 
 
 def _to_numpy_batch(tensor_like: Any) -> np.ndarray:
-    """Convert a ComfyUI IMAGE tensor ([B, H, W, C] float 0..1) or ndarray to float32 numpy."""
+    """Convert a ComfyUI IMAGE tensor ([B, H, W, C] float 0..1, incl. bfloat16/float16) to float32 numpy."""
     if hasattr(tensor_like, "detach"):
-        arr = tensor_like.detach().cpu().numpy()
+        t = tensor_like.detach()
+        if hasattr(t, "float"):
+            t = t.float()
+        arr = t.cpu().numpy()
     else:
         arr = np.asarray(tensor_like)
     if arr.ndim == 3:
         arr = arr[None, ...]
     if arr.ndim != 4:
         raise ValueError(f"Expected IMAGE tensor with 4 dims [B, H, W, C], got shape {arr.shape}")
-    return arr.astype(np.float32, copy=False)
+    if arr.shape[-1] not in (1, 3, 4):
+        raise ValueError(f"Expected IMAGE tensor with 1, 3, or 4 channels, got shape {arr.shape}")
+    arr = arr.astype(np.float32, copy=False)
+    return np.nan_to_num(arr, nan=0.0, posinf=1.0, neginf=0.0)
 
 
 def frame_to_pil(frame: np.ndarray) -> Image.Image:
-    """Convert a single [H, W, C] float32 image in [0, 1] to an RGB PIL Image."""
-    clipped = np.clip(frame, 0.0, 1.0)
+    """Convert a single [H, W, C] float32 image in [0, 1] to an RGB PIL Image.
+
+    Composites RGBA frames over solid white so hidden alpha=0 pixels cannot leak
+    into moderation scoring, and sanitizes any NaN/Inf values before uint8 cast.
+    """
+    clean = np.nan_to_num(np.asarray(frame, dtype=np.float32), nan=0.0, posinf=1.0, neginf=0.0)
+    clipped = np.clip(clean, 0.0, 1.0)
     if clipped.shape[-1] == 4:
-        clipped = clipped[..., :3]
+        alpha = clipped[..., 3:4]
+        clipped = clipped[..., :3] * alpha + (1.0 - alpha)
     elif clipped.shape[-1] == 1:
         clipped = np.repeat(clipped, 3, axis=-1)
-    uint8 = (clipped * 255.0).round().astype(np.uint8)
+    elif clipped.shape[-1] != 3:
+        raise ValueError(f"Unsupported channel count for frame: {clipped.shape}")
+    uint8 = (np.clip(clipped, 0.0, 1.0) * 255.0).round().astype(np.uint8)
     return Image.fromarray(uint8, mode="RGB")
 
 
@@ -292,6 +308,11 @@ def blur_or_black_frame(frame: np.ndarray, mode: str = "black") -> np.ndarray:
         rgb = pil_to_frame(blurred)
         if channels == 4:
             alpha = np.clip(frame[..., 3:4], 0.0, 1.0).astype(np.float32, copy=False)
+            # Blur non-uniform alpha masks (e.g. cutout silhouettes) while keeping uniform alpha exact
+            if float(alpha.max() - alpha.min()) > 1e-6:
+                a_u8 = (alpha[..., 0] * 255.0).round().astype(np.uint8)
+                a_blur = Image.fromarray(a_u8, mode="L").filter(ImageFilter.GaussianBlur(radius=radius))
+                alpha = (np.asarray(a_blur, dtype=np.float32) / 255.0)[..., None]
             return np.concatenate([rgb, alpha], axis=-1)
         if channels == 1:
             return rgb.mean(axis=-1, keepdims=True).astype(np.float32)
@@ -594,20 +615,24 @@ class ModSignalClient:
                     f"ModSignal HTTP {exc.code}: {detail}",
                     status_code=exc.code,
                 ) from exc
-            except urllib.error.URLError as exc:
+            except (
+                urllib.error.URLError,
+                TimeoutError,
+                http.client.HTTPException,
+                ConnectionError,
+                ssl.SSLError,
+                OSError,
+            ) as exc:
                 if attempt < self.max_retries:
                     attempt += 1
                     time.sleep(self.retry_backoff * attempt)
                     continue
-                raise ModSignalAPIError(f"ModSignal network error: {exc.reason}") from exc
-            except TimeoutError as exc:
-                if attempt < self.max_retries:
-                    attempt += 1
-                    time.sleep(self.retry_backoff * attempt)
-                    continue
-                raise ModSignalAPIError(
-                    f"ModSignal request timed out after {self.timeout_sec:.0f}s"
-                ) from exc
+                if isinstance(exc, TimeoutError):
+                    raise ModSignalAPIError(
+                        f"ModSignal request timed out after {self.timeout_sec:.0f}s"
+                    ) from exc
+                reason = getattr(exc, "reason", None) or str(exc) or type(exc).__name__
+                raise ModSignalAPIError(f"ModSignal network error: {reason}") from exc
 
     def score(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         parsed, resp_headers = self._request_json("POST", "/v1/score", payload)

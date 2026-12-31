@@ -420,6 +420,73 @@ class TestPolicyAndNodes(unittest.TestCase):
         with patch.dict("os.environ", {"MODSIGNAL_API_BASE": "https://api.example.com/"}, clear=True):
             self.assertEqual(resolve_api_base(), "https://api.example.com")
 
+    def test_bfloat16_tensor_nan_rgba_white_composite_transport_errors_and_malformed_inspector(self) -> None:
+        import http.client
+        from comfyui_modsignal_guard.modsignal_client import _to_numpy_batch, frame_to_pil
+
+        # Fake bfloat16 tensor that raises TypeError if .numpy() is called without .float() first!
+        class _FakeBF16Tensor:
+            def __init__(self, data: np.ndarray, is_float: bool = False) -> None:
+                self._data = data
+                self._is_float = is_float
+
+            def detach(self) -> "_FakeBF16Tensor":
+                return self
+
+            def float(self) -> "_FakeBF16Tensor":
+                return _FakeBF16Tensor(self._data.astype(np.float32), is_float=True)
+
+            def cpu(self) -> "_FakeBF16Tensor":
+                return self
+
+            def numpy(self) -> np.ndarray:
+                if not self._is_float:
+                    raise TypeError("Got unsupported ScalarType BFloat16")
+                return self._data
+
+        bf_arr = np.full((1, 8, 8, 3), 0.5, dtype=np.float32)
+        bf_arr[0, 0, 0, 0] = np.nan
+        bf_arr[0, 0, 0, 1] = np.inf
+        converted = _to_numpy_batch(_FakeBF16Tensor(bf_arr))
+        self.assertEqual(converted.dtype, np.float32)
+        self.assertEqual(converted[0, 0, 0, 0], 0.0)
+        self.assertEqual(converted[0, 0, 0, 1], 1.0)
+
+        # Invalid channel count (e.g. 2) rejected cleanly
+        with self.assertRaises(ValueError):
+            _to_numpy_batch(np.zeros((1, 8, 8, 2), dtype=np.float32))
+
+        # RGBA hidden alpha=0 red pixel MUST composite to white (255, 255, 255), NOT leak red!
+        rgba = np.zeros((8, 8, 4), dtype=np.float32)
+        rgba[..., 0] = 1.0  # red RGB with alpha=0
+        rgba[4, 4] = [0.0, 0.0, 1.0, 1.0]  # opaque blue
+        pil_img = frame_to_pil(rgba)
+        self.assertEqual(pil_img.getpixel((0, 0)), (255, 255, 255))
+        self.assertEqual(pil_img.getpixel((4, 4)), (0, 0, 255))
+
+        # http.client.RemoteDisconnected must be wrapped into ModSignalAPIError so fail_open works!
+        client = ModSignalClient(api_key="ms_live_test", max_retries=0)
+        with patch("urllib.request.urlopen", side_effect=http.client.RemoteDisconnected("closed")):
+            with self.assertRaises(ModSignalAPIError):
+                client.score({"model": "safety-fast", "task": "image", "images": ["https://example.com/a.jpg"]})
+
+        # Non-uniform RGBA cutout alpha mask MUST be blurred in blur mode (no sharp silhouette leak)
+        from comfyui_modsignal_guard.modsignal_client import blur_or_black_frame
+
+        cutout = np.zeros((64, 64, 4), dtype=np.float32)
+        cutout[16:48, 16:48, :3] = 0.8
+        cutout[16:48, 16:48, 3] = 1.0
+        blurred_cutout = blur_or_black_frame(cutout, mode="blur")
+        self.assertEqual(blurred_cutout.shape, (64, 64, 4))
+        # Outside the original 16..48 box, blurred alpha must now be > 0 (softened edge, not sharp 0/1)
+        self.assertGreater(float(blurred_cutout[12, 32, 3]), 0.05)
+        self.assertLess(float(blurred_cutout[16, 16, 3]), 0.95)
+
+        # Malformed report_json in inspector must return (0.0, False) instead of crashing
+        inspector = ModSignalSignalInspector()
+        self.assertEqual(inspector.inspect("{broken json", "adult_explicit", 0.5), (0.0, False))
+        self.assertEqual(inspector.inspect("[]", "adult_explicit", 0.5), (0.0, False))
+
 
 if __name__ == "__main__":
     unittest.main()
